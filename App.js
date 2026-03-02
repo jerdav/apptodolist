@@ -5,6 +5,7 @@ import {
   Alert,
   FlatList,
   Modal,
+  ScrollView,
   Pressable,
   StyleSheet,
   Text,
@@ -18,6 +19,7 @@ const STORAGE_PRODUCTS_KEY = 'shopping-list-custom-products-v1';
 const STORAGE_EMOJI_OVERRIDES_KEY = 'shopping-list-emoji-overrides-v1';
 const STORAGE_TEMPLATE_KEY = 'shopping-list-template-v1';
 const STORAGE_TEMPLATES_KEY = 'shopping-list-templates-v2';
+const STORAGE_CATEGORIES_KEY = 'shopping-list-categories-v1';
 
 const BASE_PRODUCTS = [
   { name: 'Pommes', emoji: '🍎', category: 'Fruits' },
@@ -100,14 +102,17 @@ const INITIAL_ITEMS = [
 export default function App() {
   const [items, setItems] = useState(INITIAL_ITEMS);
   const [customProducts, setCustomProducts] = useState([]);
+  const [customCategories, setCustomCategories] = useState([]);
   const [emojiOverrides, setEmojiOverrides] = useState({});
   const [templateItems, setTemplateItems] = useState([]);
   const [namedTemplates, setNamedTemplates] = useState([]);
   const [isSaveTemplateModalOpen, setIsSaveTemplateModalOpen] = useState(false);
   const [isLoadTemplateModalOpen, setIsLoadTemplateModalOpen] = useState(false);
   const [templateNameInput, setTemplateNameInput] = useState('');
+  const [templateToRename, setTemplateToRename] = useState(null);
   const [isStorageLoaded, setIsStorageLoaded] = useState(false);
   const [selectedCategory, setSelectedCategory] = useState('');
+  const [newCategoryName, setNewCategoryName] = useState('');
   const [isCategoryMenuOpen, setIsCategoryMenuOpen] = useState(false);
   const [isQuickAddOpen, setIsQuickAddOpen] = useState(false);
   const [activeTopTab, setActiveTopTab] = useState('picker');
@@ -119,15 +124,26 @@ export default function App() {
   const insets = useSafeAreaInsets();
   const bottomListSpace = Math.max(insets.bottom, 0) + 96;
 
+  const getDefaultTemplateName = () => {
+    const now = new Date();
+    const day = now.toLocaleDateString('fr-FR', { weekday: 'long' });
+    const date = now.toLocaleDateString('fr-FR', { day: '2-digit', month: '2-digit' });
+    return `Liste du ${day} ${date}`;
+  };
+
   const allProducts = useMemo(
     () => [...BASE_PRODUCTS, ...customProducts],
     [customProducts]
   );
 
-  const categories = useMemo(
-    () => [...new Set(allProducts.map((product) => product.category))],
-    [allProducts]
-  );
+  const categories = useMemo(() => {
+    const merged = [
+      ...allProducts.map((product) => product.category),
+      ...customCategories,
+    ];
+
+    return [...new Set(merged.filter((category) => category && category.trim()))];
+  }, [allProducts, customCategories]);
 
   useEffect(() => {
     if (!categories.length) {
@@ -143,9 +159,10 @@ export default function App() {
   useEffect(() => {
     const loadData = async () => {
       try {
-        const [savedItems, savedProducts, savedEmojiOverrides, savedTemplate, savedNamedTemplates] = await Promise.all([
+        const [savedItems, savedProducts, savedCategories, savedEmojiOverrides, savedTemplate, savedNamedTemplates] = await Promise.all([
           AsyncStorage.getItem(STORAGE_KEY),
           AsyncStorage.getItem(STORAGE_PRODUCTS_KEY),
+          AsyncStorage.getItem(STORAGE_CATEGORIES_KEY),
           AsyncStorage.getItem(STORAGE_EMOJI_OVERRIDES_KEY),
           AsyncStorage.getItem(STORAGE_TEMPLATE_KEY),
           AsyncStorage.getItem(STORAGE_TEMPLATES_KEY),
@@ -162,6 +179,13 @@ export default function App() {
           const parsedProducts = JSON.parse(savedProducts);
           if (Array.isArray(parsedProducts)) {
             setCustomProducts(parsedProducts);
+          }
+        }
+
+        if (savedCategories) {
+          const parsedCategories = JSON.parse(savedCategories);
+          if (Array.isArray(parsedCategories)) {
+            setCustomCategories(parsedCategories);
           }
         }
 
@@ -209,6 +233,10 @@ export default function App() {
             JSON.stringify(customProducts)
           ),
           AsyncStorage.setItem(
+            STORAGE_CATEGORIES_KEY,
+            JSON.stringify(customCategories)
+          ),
+          AsyncStorage.setItem(
             STORAGE_EMOJI_OVERRIDES_KEY,
             JSON.stringify(emojiOverrides)
           ),
@@ -221,7 +249,7 @@ export default function App() {
     };
 
     saveData();
-  }, [items, customProducts, emojiOverrides, templateItems, namedTemplates, isStorageLoaded]);
+  }, [items, customProducts, customCategories, emojiOverrides, templateItems, namedTemplates, isStorageLoaded]);
 
   useEffect(() => {
     if (!isStorageLoaded) {
@@ -320,28 +348,13 @@ export default function App() {
       (category) => groups[category] && groups[category].length
     );
 
-    const rows = [];
-    visibleCategories.forEach((category) => {
-      rows.push({
-        type: 'header',
-        id: `header-${category}`,
-        title: category,
-      });
-
-      const sortedItems = [...groups[category]].sort((a, b) =>
+    return visibleCategories.map((category) => ({
+      id: `category-${category}`,
+      title: category,
+      items: [...groups[category]].sort((a, b) =>
         a.name.localeCompare(b.name, 'fr', { sensitivity: 'base' })
-      );
-
-      sortedItems.forEach((item) => {
-        rows.push({
-          type: 'item',
-          id: item.id,
-          item,
-        });
-      });
-    });
-
-    return rows;
+      ),
+    }));
   }, [items, orderedCategories, categoryByName]);
 
   const availableTemplates = useMemo(() => {
@@ -408,6 +421,31 @@ export default function App() {
       ]
     );
   };
+  const addCustomCategory = () => {
+    const trimmedName = newCategoryName.trim();
+    if (!trimmedName) {
+      return;
+    }
+
+    const normalized = normalizeForSearch(trimmedName);
+    const alreadyExists = categories.some(
+      (category) => normalizeForSearch(category) === normalized
+    );
+
+    if (alreadyExists) {
+      Alert.alert('Categorie deja presente', 'Cette categorie existe deja.');
+      return;
+    }
+
+    const formattedName =
+      trimmedName.charAt(0).toUpperCase() + trimmedName.slice(1);
+
+    setCustomCategories((current) => [...current, formattedName]);
+    setSelectedCategory(formattedName);
+    setNewCategoryName('');
+    setIsCategoryMenuOpen(false);
+  };
+
   const addCustomProduct = () => {
     const trimmedName = newProductName.trim();
     if (!trimmedName) {
@@ -482,14 +520,39 @@ export default function App() {
       return;
     }
 
+    setTemplateToRename(null);
     setTemplateNameInput('');
     setIsSaveTemplateModalOpen(true);
   };
 
   const confirmSaveNamedTemplate = () => {
-    const trimmedName = templateNameInput.trim();
-    if (!trimmedName) {
-      Alert.alert('Nom requis', 'Donne un nom a ta liste type.');
+    const requestedName = templateNameInput.trim();
+    const finalName = requestedName || getDefaultTemplateName();
+
+    if (templateToRename) {
+      const duplicateTemplate = namedTemplates.find(
+        (template) =>
+          template.id !== templateToRename.id &&
+          template.name.toLowerCase() === finalName.toLowerCase()
+      );
+
+      if (duplicateTemplate) {
+        Alert.alert('Nom deja pris', 'Choisis un autre nom pour cette liste.');
+        return;
+      }
+
+      const updatedTemplates = namedTemplates.map((template) =>
+        template.id === templateToRename.id ? { ...template, name: finalName } : template
+      );
+
+      setNamedTemplates(updatedTemplates);
+      setTemplateItems(
+        updatedTemplates.find((template) => template.id === templateToRename.id)?.items || []
+      );
+      setTemplateToRename(null);
+      setTemplateNameInput('');
+      setIsSaveTemplateModalOpen(false);
+      Alert.alert('Liste renommee', `Nouveau nom: "${finalName}".`);
       return;
     }
 
@@ -500,12 +563,12 @@ export default function App() {
     }
 
     const existingTemplate = namedTemplates.find(
-      (template) => template.name.toLowerCase() === trimmedName.toLowerCase()
+      (template) => template.name.toLowerCase() === finalName.toLowerCase()
     );
 
     const nextTemplate = {
       id: existingTemplate ? existingTemplate.id : createId(),
-      name: trimmedName,
+      name: finalName,
       items: templateData,
     };
 
@@ -517,12 +580,14 @@ export default function App() {
 
     setNamedTemplates(updatedTemplates);
     setTemplateItems(templateData);
+    setTemplateToRename(null);
+    setTemplateNameInput('');
     setIsSaveTemplateModalOpen(false);
 
     const overwriteText = existingTemplate ? ' (mise a jour)' : '';
     Alert.alert(
       'Liste type enregistree',
-      trimmedName + overwriteText + ' - ' + templateData.length + ' article(s).'
+      finalName + overwriteText + ' - ' + templateData.length + ' article(s).'
     );
   };
 
@@ -533,6 +598,17 @@ export default function App() {
     }
 
     setIsLoadTemplateModalOpen(true);
+  };
+
+  const openRenameTemplateModal = (template) => {
+    if (!template || template.id === 'legacy-template') {
+      return;
+    }
+
+    setTemplateToRename(template);
+    setTemplateNameInput(template.name || '');
+    setIsLoadTemplateModalOpen(false);
+    setIsSaveTemplateModalOpen(true);
   };
 
   const loadTemplateAsCurrentList = (template) => {
@@ -571,6 +647,7 @@ export default function App() {
           onPress: () => {
             if (template.id === 'legacy-template' && !namedTemplates.length) {
               setTemplateItems([]);
+              setItems([]);
               setIsLoadTemplateModalOpen(false);
               return;
             }
@@ -580,6 +657,7 @@ export default function App() {
             setTemplateItems(nextTemplates.length ? nextTemplates[0].items : []);
 
             if (!nextTemplates.length) {
+              setItems([]);
               setIsLoadTemplateModalOpen(false);
             }
           },
@@ -743,6 +821,20 @@ export default function App() {
                       </Pressable>
                     );
                   })}
+                  <View style={styles.categoryCreateRow}>
+                    <TextInput
+                      style={styles.categoryCreateInput}
+                      value={newCategoryName}
+                      onChangeText={setNewCategoryName}
+                      placeholder="Nouvelle categorie"
+                    />
+                    <Pressable
+                      style={styles.categoryCreateButton}
+                      onPress={addCustomCategory}
+                    >
+                      <Text style={styles.categoryCreateButtonText}>Ajouter</Text>
+                    </Pressable>
+                  </View>
                 </View>
               )}
 
@@ -825,30 +917,34 @@ export default function App() {
           contentContainerStyle={[styles.listContent, { paddingBottom: bottomListSpace }]}
           ListEmptyComponent={<Text style={styles.empty}>Aucun article</Text>}
           ListFooterComponent={<View style={[styles.listFooterSpace, { height: bottomListSpace }]} />}
-          renderItem={({ item: row }) => {
-            if (row.type === 'header') {
-              return <Text style={styles.categoryHeader}>{row.title}</Text>;
-            }
+          renderItem={({ item: section }) => (
+            <View style={styles.categorySection}>
+              <Text style={styles.categoryHeader}>{section.title}</Text>
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.categoryCarouselContent}
+              >
+                {section.items.map((item) => (
+                  <View key={item.id} style={[styles.itemCard, item.done && styles.itemCardDone]}>
+                    <Pressable
+                      style={styles.itemDeleteIcon}
+                      onPress={() => removeItem(item.id)}
+                    >
+                      <Text style={styles.itemDeleteIconText}>×</Text>
+                    </Pressable>
 
-            const item = row.item;
-            return (
-              <View style={styles.itemRow}>
-                <Pressable style={styles.itemMain} onPress={() => toggleDone(item.id)}>
-                  <Text style={styles.itemEmoji}>{item.emoji}</Text>
-                  <Text style={[styles.itemName, item.done && styles.itemNameDone]}>
-                    {item.name}
-                  </Text>
-                </Pressable>
-
-                <Pressable
-                  style={styles.deleteButton}
-                  onPress={() => removeItem(item.id)}
-                >
-                  <Text style={styles.deleteButtonText}>Supprimer</Text>
-                </Pressable>
-              </View>
-            );
-          }}
+                    <Pressable style={styles.itemCardMain} onPress={() => toggleDone(item.id)}>
+                      <Text style={styles.itemCardEmoji}>{item.emoji}</Text>
+                      <Text style={[styles.itemCardName, item.done && styles.itemCardNameDone]}>
+                        {item.name}
+                      </Text>
+                    </Pressable>
+                  </View>
+                ))}
+              </ScrollView>
+            </View>
+          )}
         />
       </View>
 
@@ -856,29 +952,29 @@ export default function App() {
         visible={isSaveTemplateModalOpen}
         transparent
         animationType="fade"
-        onRequestClose={() => setIsSaveTemplateModalOpen(false)}
+        onRequestClose={() => { setTemplateToRename(null); setTemplateNameInput(''); setIsSaveTemplateModalOpen(false); }}
       >
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <Pressable style={styles.modalCloseX} onPress={() => setIsSaveTemplateModalOpen(false)}><Text style={styles.modalCloseXText}>×</Text></Pressable>
-            <Text style={styles.modalTitle}>Enregistrer une liste type</Text>
-            <Text style={styles.modalSubtitle}>Donne un nom a cette liste</Text>
+            <Pressable style={styles.modalCloseX} onPress={() => { setTemplateToRename(null); setTemplateNameInput(''); setIsSaveTemplateModalOpen(false); }}><Text style={styles.modalCloseXText}>×</Text></Pressable>
+            <Text style={styles.modalTitle}>{templateToRename ? 'Renommer la liste type' : 'Enregistrer une liste type'}</Text>
+            <Text style={styles.modalSubtitle}>{templateToRename ? 'Modifie le titre de la liste' : 'Donne un nom a cette liste (sinon nom du jour)'}</Text>
             <TextInput
               style={styles.modalNameInput}
               value={templateNameInput}
               onChangeText={setTemplateNameInput}
-              placeholder="Ex: Liste hebdomadaire"
+              placeholder="Ex: Liste du jour"
               autoFocus
             />
             <View style={styles.modalButtons}>
               <Pressable
                 style={styles.modalButtonGhost}
-                onPress={() => setIsSaveTemplateModalOpen(false)}
+                onPress={() => { setTemplateToRename(null); setTemplateNameInput(''); setIsSaveTemplateModalOpen(false); }}
               >
                 <Text style={styles.modalButtonGhostText}>Annuler</Text>
               </Pressable>
               <Pressable style={styles.modalButtonPrimary} onPress={confirmSaveNamedTemplate}>
-                <Text style={styles.modalButtonPrimaryText}>Enregistrer</Text>
+                <Text style={styles.modalButtonPrimaryText}>{templateToRename ? 'Renommer' : 'Enregistrer'}</Text>
               </Pressable>
             </View>
           </View>
@@ -908,6 +1004,12 @@ export default function App() {
                   >
                     <Text style={styles.templateRowName}>{template.name}</Text>
                     <Text style={styles.templateRowCount}>{template.items.length} articles</Text>
+                  </Pressable>
+                  <Pressable
+                    style={styles.templateRenameButton}
+                    onPress={() => openRenameTemplateModal(template)}
+                  >
+                    <Text style={styles.templateRenameButtonText}>Renommer</Text>
                   </Pressable>
                   <Pressable
                     style={styles.templateDeleteButton}
@@ -1108,6 +1210,35 @@ const styles = StyleSheet.create({
     color: '#0b4ecf',
     fontWeight: '700',
   },
+  categoryCreateRow: {
+    borderTopWidth: 1,
+    borderTopColor: '#d9e1ec',
+    padding: 8,
+    flexDirection: 'row',
+    gap: 8,
+    alignItems: 'center',
+  },
+  categoryCreateInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderColor: '#d9e1ec',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    fontSize: 13,
+    color: '#1d2a3f',
+  },
+  categoryCreateButton: {
+    backgroundColor: '#1f6feb',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  categoryCreateButtonText: {
+    color: '#fff',
+    fontWeight: '700',
+    fontSize: 12,
+  },
   cardHint: {
     color: '#60708a',
     fontSize: 12,
@@ -1227,48 +1358,70 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 24,
   },
-  itemRow: {
+  categorySection: {
+    gap: 8,
+  },
+  categoryCarouselContent: {
+    paddingRight: 8,
+    gap: 10,
+  },
+  itemCard: {
+    width: 142,
+    height: 142,
     backgroundColor: '#fff',
-    borderRadius: 12,
-    padding: 12,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: '#d9e1ec',
+    padding: 10,
+    position: 'relative',
     shadowColor: '#000',
-    shadowOpacity: 0.05,
-    shadowRadius: 6,
+    shadowOpacity: 0.04,
+    shadowRadius: 5,
     shadowOffset: { width: 0, height: 2 },
     elevation: 1,
-    gap: 10,
   },
-  itemMain: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  itemCardDone: {
+    backgroundColor: '#eef2f7',
+    borderColor: '#c9d5e6',
+    opacity: 0.58,
+  },
+  itemCardMain: {
     flex: 1,
-    gap: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingTop: 12,
   },
-  itemEmoji: {
-    fontSize: 24,
+  itemCardEmoji: {
+    fontSize: 34,
+    marginBottom: 8,
   },
-  itemName: {
-    fontSize: 16,
+  itemCardName: {
+    fontSize: 14,
     color: '#1d2a3f',
-    flexShrink: 1,
-  },
-  itemNameDone: {
-    textDecorationLine: 'line-through',
-    color: '#8a96aa',
-  },
-  deleteButton: {
-    backgroundColor: '#ffe8e8',
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 8,
-  },
-  deleteButtonText: {
-    color: '#b42318',
+    textAlign: 'center',
     fontWeight: '600',
-    fontSize: 12,
+  },
+  itemCardNameDone: {
+    textDecorationLine: 'line-through',
+    color: '#6f7f97',
+  },
+  itemDeleteIcon: {
+    position: 'absolute',
+    top: 6,
+    right: 6,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#ffe8e8',
+    zIndex: 2,
+  },
+  itemDeleteIconText: {
+    color: '#b42318',
+    fontSize: 16,
+    lineHeight: 16,
+    fontWeight: '700',
   },
   modalBackdrop: {
     flex: 1,
@@ -1333,6 +1486,17 @@ const styles = StyleSheet.create({
   templateRowCount: {
     color: '#60708a',
     marginTop: 2,
+    fontSize: 12,
+  },
+  templateRenameButton: {
+    backgroundColor: '#e9f1ff',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  templateRenameButtonText: {
+    color: '#0b4ecf',
+    fontWeight: '700',
     fontSize: 12,
   },
   templateDeleteButton: {
@@ -1402,6 +1566,8 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
 });
+
+
 
 
 
